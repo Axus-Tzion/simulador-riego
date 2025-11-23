@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Sistema de Riego Inteligente - Prototipo</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: Arial, sans-serif; background: #E8F5E9; margin: 0; }
+    header { background: #2e7d32; color: white; padding: 12px 16px; }
+    .container { display:flex; gap:16px; padding:16px; }
+    .menu { width:160px; background:#C8E6C9; padding:12px; border-radius:8px; }
+    .menu button { width:100%; margin-bottom:8px; padding:8px; border:none; border-radius:6px; cursor:pointer; }
+    .content { flex:1; }
+    .box { background:white; padding:12px; border-radius:8px; box-shadow: 0 1px 6px rgba(0,0,0,0.08); margin-bottom:12px; }
+    label { font-weight:700; }
+    .row { display:flex; gap:8px; align-items:center; margin-top:8px; }
+    .small { font-size:0.9rem; color:#555; }
+    #logsList { max-height:220px; overflow:auto; font-family:monospace; white-space:nowrap; }
+    .controls { display:flex; gap:8px; margin-top:8px; }
+    .btn { padding:8px 10px; border-radius:6px; border:none; cursor:pointer; }
+    .btn-primary { background:#2e7d32; color:white; }
+    .btn-danger { background:#c62828; color:white; }
+  </style>
+</head>
+<body>
+  <header><h3>Sistema de Riego Inteligente — Prototipo</h3></header>
+
+  <div class="container">
+    <div class="menu box">
+      <button onclick="mostrar('panel')" class="btn">Panel</button>
+      <button onclick="mostrar('simulador')" class="btn">Simulador</button>
+      <button onclick="mostrar('logs')" class="btn">Logs</button>
+      <button onclick="mostrar('config')" class="btn">Configuración</button>
+    </div>
+
+    <div class="content">
+      <div id="panel" class="box">
+        <div><label>Humedad actual:</label> <span id="humedad">--</span>%</div>
+        <div class="row"><label>Estado:</label> <span id="estadoRiego">--</span></div>
+        <canvas id="grafica" width="600" height="200"></canvas>
+        <div class="controls">
+          <button class="btn btn-primary" onclick="toggleRiego()">Activar/Desactivar Riego (Manual)</button>
+          <button class="btn" onclick="liberarManual()">Volver a automático</button>
+          <button class="btn" onclick="descargarExcel()">Descargar historial (Excel)</button>
+        </div>
+      </div>
+
+      <div id="simulador" class="box" style="display:none;">
+        <div><label>Simular Humedad (manual):</label></div>
+        <div class="row">
+          <input id="humSimu" type="range" min="0" max="100" value="50" oninput="actualizaValSimu()">
+          <div><span id="valSimu">50</span>%</div>
+          <button class="btn" onclick="enviarSimulador()">Enviar</button>
+        </div>
+        <p class="small">Al enviar, el backend actualizará la humedad simulada.</p>
+      </div>
+
+      <div id="logs" class="box" style="display:none;">
+        <div style="display:flex; justify-content:space-between; align-items:center">
+          <div><label>Historial (últimos registros)</label></div>
+          <div>
+            <button class="btn" onclick="cargarLogs()">Actualizar</button>
+            <button class="btn" onclick="limpiarLogs()">Limpiar (cliente)</button>
+          </div>
+        </div>
+        <div id="logsList" class="small"></div>
+      </div>
+
+      <div id="config" class="box" style="display:none;">
+        <div><label>Configuración</label></div>
+        <div class="row">
+          <div>Umbral (si humedad < umbral → riego automático):</div>
+          <input id="umbral" type="number" min="0" max="100" value="40" style="width:80px; margin-left:8px">
+          <button class="btn" onclick="guardarConfig()">Guardar</button>
+        </div>
+        <p class="small">Al guardar se actualiza el umbral en el backend.</p>
+      </div>
+    </div>
+  </div>
+
+<script>
+  // gráfico
+  const ctx = document.getElementById('grafica').getContext('2d');
+  const grafica = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [{ label: 'Humedad %', data: [], fill:false, tension:0.3 }]
+    },
+    options: { scales: { y: { min:0, max:100 } } }
+  });
+
+  function mostrar(id) {
+    ['panel','simulador','logs','config'].forEach(x => {
+      document.getElementById(x).style.display = (x === id) ? 'block' : 'none';
+    });
+  }
+
+  async function cargarDatos() {
+    try {
+      const resp = await fetch('/data');
+      const datos = await resp.json();
+      document.getElementById('humedad').innerText = datos.humedad;
+      document.getElementById('estadoRiego').innerText = datos.estado;
+      document.getElementById('umbral').value = datos.umbral;
+      actualizarGrafico(datos.humedad);
+    } catch (e) { console.error(e) }
+  }
+
+  function actualizarGrafico(valor) {
+    const d = new Date().toLocaleTimeString();
+    const datos = grafica.data.datasets[0].data;
+    const labels = grafica.data.labels;
+    if (datos.length > 20) { datos.shift(); labels.shift(); }
+    datos.push(valor);
+    labels.push(d);
+    grafica.update();
+  }
+
+  async function toggleRiego() {
+    await fetch('/riego',{method:'POST'});
+    await cargarDatos();
+  }
+
+  async function liberarManual() {
+    await fetch('/riego/manual',{method:'POST'});
+    await cargarDatos();
+  }
+
+  function actualizaValSimu(){
+    const v = document.getElementById('humSimu').value;
+    document.getElementById('valSimu').innerText = v;
+  }
+
+  async function enviarSimulador() {
+    const val = document.getElementById('humSimu').value;
+    await fetch('/simulador', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ humedad: Number(val) })
+    });
+    await cargarDatos();
+    alert('Humedad simulada enviada: ' + val + '%');
+  }
+
+  async function cargarLogs() {
+    const res = await fetch('/logs');
+    const logs = await res.json();
+    const cont = document.getElementById('logsList');
+    cont.innerHTML = logs.slice(0,200).map(l => `${l.timestamp} — ${l.humedad}% — ${l.riego ? 'RIEGO ON' : 'OFF'}`).join('<br>');
+  }
+
+  function limpiarLogs() {
+    document.getElementById('logsList').innerHTML = '';
+  }
+
+  async function guardarConfig(){
+    const u = Number(document.getElementById('umbral').value);
+    await fetch('/config',{ method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ umbral: u })});
+    alert('Umbral guardado: ' + u);
+  }
+
+  async function descargarExcel(){
+    // abre la URL para descargar
+    window.location = '/excel';
+  }
+
+  // polling cada 3s para actualizar panel
+  cargarDatos();
+  setInterval(cargarDatos, 3000);
+</script>
+</body>
+</html>
